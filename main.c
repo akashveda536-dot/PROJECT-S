@@ -1,229 +1,220 @@
-/* USER CODE BEGIN Header */
-/**
-  ******************************************************************************
-  * @file           : main.c
-  * @brief          : Main program body
-  ******************************************************************************
-  * @attention
-  *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
-  */
-/* USER CODE END Header */
-/* Includes ------------------------------------------------------------------*/
-#include "main.h"
+#include <stdint.h>
 
-/* Private includes ----------------------------------------------------------*/
-/* USER CODE BEGIN Includes */
+// 1. REGISTER ADDRESSES
 
-/* USER CODE END Includes */
+#define RCC_AHB1ENR   (*(volatile uint32_t*)0x40023830)
+#define RCC_APB1ENR   (*(volatile uint32_t*)0x40023840)
 
-/* Private typedef -----------------------------------------------------------*/
-/* USER CODE BEGIN PTD */
+#define GPIOA_MODER   (*(volatile uint32_t*)0x40020000)
+#define GPIOA_ODR     (*(volatile uint32_t*)0x40020014)
 
-/* USER CODE END PTD */
+#define GPIOB_MODER   (*(volatile uint32_t*)0x40020400)
+#define GPIOB_OSPEEDR (*(volatile uint32_t*)0x40020408)
+#define GPIOB_AFRH    (*(volatile uint32_t*)0x40020424)
 
-/* Private define ------------------------------------------------------------*/
-/* USER CODE BEGIN PD */
+#define GPIOC_MODER   (*(volatile uint32_t*)0x40020800)
+#define GPIOC_ODR     (*(volatile uint32_t*)0x40020814)
 
-/* USER CODE END PD */
+#define SPI2_CR1      (*(volatile uint32_t*)0x40003800)
+#define SPI2_SR       (*(volatile uint32_t*)0x40003808)
+#define SPI2_DR       (*(volatile uint8_t *)0x4000380C)
 
-/* Private macro -------------------------------------------------------------*/
-/* USER CODE BEGIN PM */
+// 2. TFT PIN CONTROL
 
-/* USER CODE END PM */
+#define CS_LOW()    (GPIOA_ODR &= ~(1U<<0))
+#define CS_HIGH()   (GPIOA_ODR |=  (1U<<0))
 
-/* Private variables ---------------------------------------------------------*/
+#define DC_LOW()    (GPIOA_ODR &= ~(1U<<1))
+#define DC_HIGH()   (GPIOA_ODR |=  (1U<<1))
 
-/* USER CODE BEGIN PV */
+#define RST_LOW()   (GPIOC_ODR &= ~(1U<<2))
+#define RST_HIGH()  (GPIOC_ODR |=  (1U<<2))
 
-/* USER CODE END PV */
+// 3. COLOUR
 
-/* Private function prototypes -----------------------------------------------*/
-void SystemClock_Config(void);
-static void MX_GPIO_Init(void);
-/* USER CODE BEGIN PFP */
+#define GREEN  0x07E0
 
-/* USER CODE END PFP */
+// 4. DELAY
 
-/* Private user code ---------------------------------------------------------*/
-/* USER CODE BEGIN 0 */
+void delay_ms(uint32_t ms)
+{
+    while(ms--)
+    {
+        for(volatile uint32_t i=0; i<16000; i++);
+    }
+}
 
-/* USER CODE END 0 */
+// 5. GPIO INITIALIZATION
 
-/**
-  * @brief  The application entry point.
-  * @retval int
-  */
+void GPIO_INIT(void)
+{
+    RCC_AHB1ENR |= (1U<<0) | (1U<<1) | (1U<<2);
+
+    // PA0 and PA1 OUTPUT
+    GPIOA_MODER &= ~((3U<<0) | (3U<<2));
+    GPIOA_MODER |=  ((1U<<0) | (1U<<2));
+
+    // PC2 OUTPUT
+    GPIOC_MODER &= ~(3U<<4);
+    GPIOC_MODER |=  (1U<<4);
+
+    // PB13 and PB15 SPI ALTERNATE FUNCTION
+    GPIOB_MODER &= ~((3U<<26) | (3U<<30));
+    GPIOB_MODER |=  ((2U<<26) | (2U<<30));
+
+    GPIOB_AFRH &= ~((15U<<20) | (15U<<28));
+    GPIOB_AFRH |=  ((5U<<20) | (5U<<28));
+
+    GPIOB_OSPEEDR |= (3U<<26) | (3U<<30);
+
+    CS_HIGH();
+    DC_HIGH();
+    RST_HIGH();
+}
+
+// 6. SPI INITIALIZATION
+
+void SPI2_INIT(void)
+{
+    RCC_APB1ENR |= (1U<<14);
+
+    SPI2_CR1 = 0;
+
+    SPI2_CR1 |= (1U<<2);  // MASTER
+    SPI2_CR1 |= (1U<<9);  // SSM
+    SPI2_CR1 |= (1U<<8);  // SSI
+    SPI2_CR1 |= (1U<<3);  // CLOCK DIVISION
+
+    SPI2_CR1 |= (1U<<6);  // SPI ENABLE
+}
+
+// 7. SEND ONE BYTE
+
+void SPI_SEND(uint8_t data)
+{
+    while(!(SPI2_SR & (1U<<1)));
+
+    SPI2_DR = data;
+
+    while(!(SPI2_SR & (1U<<0)));
+
+    volatile uint8_t dummy = SPI2_DR;
+    (void)dummy;
+
+    while(SPI2_SR & (1U<<7));
+}
+
+// 8. SEND COMMAND
+
+void LCD_CMD(uint8_t cmd)
+{
+    DC_LOW();
+    CS_LOW();
+
+    SPI_SEND(cmd);
+
+    CS_HIGH();
+}
+
+// 9. SEND DATA
+
+void LCD_DATA(uint8_t data)
+{
+    DC_HIGH();
+    CS_LOW();
+
+    SPI_SEND(data);
+
+    CS_HIGH();
+}
+
+// 10. DISPLAY INITIALIZATION
+
+void LCD_INIT(void)
+{
+    // 1. Hardware Reset
+    RST_LOW();
+    delay_ms(20);
+
+    RST_HIGH();
+    delay_ms(150);
+
+    // 2. Software Reset
+    LCD_CMD(0x01);
+    delay_ms(150);
+
+    // 3. Sleep Out
+    LCD_CMD(0x11);
+    delay_ms(120);
+
+    // 4.(Set orientation and BGR color order)
+    LCD_CMD(0x36);
+    LCD_DATA(0x08);
+
+    // 5.Pixel Format (Set 16-bit RGB565 color)
+    LCD_CMD(0x3A);
+    LCD_DATA(0x05);
+
+    // 6. Display Inversion OFF
+    LCD_CMD(0x20);
+
+    // 7. Display ON
+    LCD_CMD(0x29);
+    delay_ms(50);
+}
+
+// 11. SET FULL DISPLAY WINDOW
+
+void LCD_WINDOW(void)
+{
+    LCD_CMD(0x2A);
+
+    LCD_DATA(0x00);
+    LCD_DATA(0x00);
+    LCD_DATA(0x00);
+    LCD_DATA(0xEF);
+
+    LCD_CMD(0x2B);
+
+    LCD_DATA(0x00);
+    LCD_DATA(0x00);
+    LCD_DATA(0x01);
+    LCD_DATA(0x3F);
+
+    LCD_CMD(0x2C);
+}
+
+// 12. DISPLAY GREEN COLOUR
+
+void LCD_GREEN(void)
+{
+    LCD_WINDOW();
+
+    DC_HIGH();
+    CS_LOW();
+
+    for(uint32_t i=0; i<76800; i++)
+    {
+    	 SPI_SEND(GREEN >> 8);
+    	 SPI_SEND(GREEN & 0xFF);
+    }
+
+    CS_HIGH();
+}
+
+// 13. MAIN
+
 int main(void)
 {
+    GPIO_INIT();
 
-  /* USER CODE BEGIN 1 */
+    SPI2_INIT();
 
-  /* USER CODE END 1 */
+    LCD_INIT();
 
-  /* MCU Configuration--------------------------------------------------------*/
+    LCD_GREEN();
 
-  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
-  HAL_Init();
-
-  /* USER CODE BEGIN Init */
-
-  /* USER CODE END Init */
-
-  /* Configure the system clock */
-  SystemClock_Config();
-
-  /* USER CODE BEGIN SysInit */
-
-  /* USER CODE END SysInit */
-
-  /* Initialize all configured peripherals */
-  MX_GPIO_Init();
-  /* USER CODE BEGIN 2 */
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6, GPIO_PIN_SET);
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_7, GPIO_PIN_RESET);
-
-  /* USER CODE END 2 */
-
-  /* Infinite loop */
-  /* USER CODE BEGIN WHILE */
-  while (1)
-  {
-	      GPIO_PinState ldr_status;
-
-	      ldr_status = HAL_GPIO_ReadPin(GPIOA,GPIO_PIN_5);
-
-	      if (ldr_status == GPIO_PIN_SET)
-	      {
-	          // Laser blocked
-	          HAL_GPIO_WritePin(GPIOA, GPIO_PIN_7, GPIO_PIN_SET);
-	      }
-	      else
-	      {
-	          // Laser detected
-	          HAL_GPIO_WritePin(GPIOA, GPIO_PIN_7, GPIO_PIN_RESET);
-	      }
-
-
-	  }
-  /* USER CODE END 3 */
+    while(1)
+    {
+    }
 }
-
-/**
-  * @brief System Clock Configuration
-  * @retval None
-  */
-void SystemClock_Config(void)
-{
-  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
-  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
-
-  /** Configure the main internal regulator output voltage
-  */
-  __HAL_RCC_PWR_CLK_ENABLE();
-  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
-
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
-  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
-  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
-                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
-  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
-  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
-
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
-  {
-    Error_Handler();
-  }
-}
-
-/**
-  * @brief GPIO Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_GPIO_Init(void)
-{
-  GPIO_InitTypeDef GPIO_InitStruct = {0};
-  /* USER CODE BEGIN MX_GPIO_Init_1 */
-
-  /* USER CODE END MX_GPIO_Init_1 */
-
-  /* GPIO Ports Clock Enable */
-  __HAL_RCC_GPIOA_CLK_ENABLE();
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6|GPIO_PIN_7, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin : PA5 */
-  GPIO_InitStruct.Pin = GPIO_PIN_5;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : PA6 PA7 */
-  GPIO_InitStruct.Pin = GPIO_PIN_6|GPIO_PIN_7;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-
-  /* USER CODE BEGIN MX_GPIO_Init_2 */
-
-  /* USER CODE END MX_GPIO_Init_2 */
-}
-
-/* USER CODE BEGIN 4 */
-
-/* USER CODE END 4 */
-
-/**
-  * @brief  This function is executed in case of error occurrence.
-  * @retval None
-  */
-void Error_Handler(void)
-{
-  /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
-  /* USER CODE END Error_Handler_Debug */
-}
-#ifdef USE_FULL_ASSERT
-/**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
-void assert_failed(uint8_t *file, uint32_t line)
-{
-  /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
-  /* USER CODE END 6 */
-}
-#endif /* USE_FULL_ASSERT */
